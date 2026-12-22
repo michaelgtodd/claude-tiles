@@ -1,0 +1,99 @@
+// Browser tests against a stand-in page (not claude.ai). `npm test` runs every group
+// at once; `node test.mjs core` runs one. Set CHROME to use a particular browser.
+import http from 'http'; import fs from 'fs'; import os from 'os'; import path from 'path';
+import {spawn,execFileSync} from 'child_process'; import {chromium} from 'playwright-core';
+const GROUPS=['core','states','orb'];
+if(!process.argv[2]){
+ const codes=await Promise.all(GROUPS.map(g=>new Promise(done=>{let out='';const c=spawn(process.execPath,[process.argv[1],g]);
+  c.stdout.on('data',d=>out+=d);c.stderr.on('data',d=>out+=d);c.on('close',code=>{console.log(`== ${g}\n${out}`);done(code)})})));
+ process.exit(codes.some(Boolean)?1:0);
+}
+if(!GROUPS.includes(process.argv[2])){console.error('groups: '+GROUPS.join(', '));process.exit(2)}
+const CHROME=process.env.CHROME||['/mnt/c/Program Files/Google/Chrome/Application/chrome.exe','C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
+ '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome','/usr/bin/google-chrome','/usr/bin/chromium'].find(f=>fs.existsSync(f));
+if(!CHROME){console.error('Chrome not found: set CHROME to its path');process.exit(2)}
+// Windows Chrome started from WSL needs its throwaway profile on the Windows side.
+const wsl=CHROME.startsWith('/mnt/');
+const tmp=wsl?execFileSync('wslpath',['-u',execFileSync('powershell.exe',['-NoProfile','-Command','$env:TEMP']).toString().trim()]).toString().trim():os.tmpdir();
+const profile=fs.mkdtempSync(path.join(tmp,'claude-tiles-test-'));
+const profileArg=wsl?execFileSync('wslpath',['-w',profile]).toString().trim():profile;
+fs.mkdirSync('shots',{recursive:true});
+const PART=process.argv[2],N={core:0,states:1,orb:2}[PART],PORT=8799-2*N,DBG=9377+N;
+const src=fs.readFileSync(new URL('./claude-tiles.user.js',import.meta.url),'utf8');
+const srv=http.createServer((q,r)=>{if(q.url==='/i.svg'){r.setHeader('content-type','image/svg+xml');return r.end('<svg xmlns="http://www.w3.org/2000/svg" width="60" height="60"><rect width="60" height="60" fill="#48c"/></svg>')}
+ if(q.url==='/s.css'){r.setHeader('content-type','text/css');return r.end('.off{position:fixed;left:-300px;top:10px;width:280px}.sr{position:absolute;width:1px;height:1px;overflow:hidden;margin:0}.th{width:36px;height:42px;overflow:hidden}.th img{width:36px;height:300px;object-fit:cover;display:block}.pic{display:flex;align-items:center;gap:4px;position:relative}.side{order:9999;margin-left:auto;display:inline-flex;height:1lh;flex-shrink:0;align-items:center}.w1{display:flex;height:24px;flex-shrink:0;align-items:center;gap:8px}.w2{display:flex;height:24px;align-items:center;gap:4px}.ct{display:contents}.th{height:24px;min-width:24px;max-width:44px;flex-shrink:0;overflow:hidden;border:1px solid #555;position:relative;padding:0}.th img{display:block;height:100%;width:auto;min-width:100%;max-width:100%;object-fit:cover;object-position:left top}body{margin:0;background:#1a1a1a;color:#eee;height:100vh;display:flex;flex-direction:column}header{padding:12px}#sc{flex:1;overflow-y:auto;min-height:0}.col{max-width:700px;margin:0 auto;padding:0 32px;display:flex;flex-direction:column;gap:24px}.row{padding:12px 24px;width:100%;box-sizing:border-box}.tool{height:32px;margin:6px 0;display:block}.bubble{background:#333;padding:16px;border-radius:12px}p{font-size:16px;margin:12px 0}')}
+ r.setHeader('X-Frame-Options','SAMEORIGIN');r.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self'");
+ if(q.url==='/app.js'){r.setHeader('content-type','text/javascript');return r.end("document.querySelector('.col').style.paddingTop='40px';{const b=document.createElement('button');b.id='pb';document.querySelector('header').append(b);const set=o=>{b.dataset.o=o?1:'';b.setAttribute('aria-label',o?'Hide side panel':'Show side panel');b.textContent=o?'<':'>'};set(true);b.onclick=()=>set(!b.dataset.o);let wide=innerWidth>900;addEventListener('resize',()=>{const w=innerWidth>900;if(w&&!wide)set(true);wide=w})};{const b=document.createElement('button');b.id='sb';document.querySelector('header').append(b);const set=o=>{b.dataset.o=o?1:'';b.setAttribute('aria-label',o?'Close sidebar':'Open sidebar');b.textContent='='};set(true);b.onclick=()=>set(!b.dataset.o)};window.finish=()=>{document.getElementById('stop')?.remove();document.querySelector('textarea').placeholder='Type / for commands'};document.getElementById('go').onclick=()=>{history.pushState({},'','/code/session_x');document.title='session_x | Claude'}")}
+ const busy=q.url.includes('busy'),bg=q.url.includes('bg'),ask=q.url.includes('ask');r.setHeader('content-type','text/html');
+ const msg=(i)=>`<div class=row><p>Message ${i}: the tests pass.</p><p>Second paragraph with <code>code</code>.</p></div><div class=row><button class=tool>Ran 2 commands</button></div>`;
+ r.end(`<!doctype html><title>Claude Code</title><link rel=stylesheet href=/s.css><div class=off><span>Claude Code</span><span>New session</span></div><h1 class=sr>Claude Code</h1><header><span id=h>Demo ${q.url.split('/')[2]||''}</span></header><div id=sc><div class=col><div class="row"><div class=bubble><p>My prompt</p></div></div><table><thead><tr><th>Color</th><th>Meaning</th></tr></thead><tbody><tr><td>Red</td><td>Working</td></tr><tr><td>Cyan</td><td>Your turn</td></tr></tbody></table><div class=pic><p>Read chart.png</p><span class=ar>&gt;</span><span class=side><div class=w1><div class=w2><div class=ct><button class=th><img src=/i.svg></button></div></div></div></span></div><div class=after><p>Edited a file</p></div>${[1,2,3,4,5,6].map(msg).join('')}</div>${bg?'<div class=st>'+[...'1 subagent working 1 background monitor running'].map(c=>'<span>'+c+'</span>').join('')+'</div>':''}<div class=tm></div></div><button id=go>open</button>${ask?'<button>Allow once</button>':''}<textarea placeholder="${busy?'Ctrl+Enter to queue':'Type / for commands'}"></textarea>${busy?'<button id=stop aria-label="Stop">x</button>':''}<script src=/app.js></script>`)}).listen(PORT,'127.0.0.1');
+const ch=spawn(CHROME,['--headless=new','--remote-debugging-port='+DBG,'--user-data-dir='+profileArg,'--no-first-run','about:blank'],{stdio:'ignore'});
+let b;for(let i=0;i<40&&!b;i++){try{b=await chromium.connectOverCDP('http://127.0.0.1:'+DBG)}catch{await new Promise(r=>setTimeout(r,500))}}
+if(!b){console.log('no browser');ch.kill();process.exit(1)}
+let bad=0;const ok=(n,c,x='')=>{if(!c)bad++;console.log(c?'PASS':'FAIL',n,x)};
+try{
+const ctx=await b.newContext({viewport:{width:1366,height:900}});const p=await ctx.newPage();p.on('pageerror',e=>ok('page error',false,e.message));
+const go=async(h='')=>{await p.goto('about:blank');await p.goto(`http://127.0.0.1:${PORT}/code`+h);await p.evaluate(src);await p.waitForTimeout(700)};
+const n=()=>p.locator('#claude-tiles iframe').count(); const click=t=>p.locator('#claude-tiles button',{hasText:t}).first().click();
+const box=()=>p.evaluate(()=>[...document.querySelectorAll('#claude-tiles iframe')].map(f=>{const r=f.getBoundingClientRect();return[r.x,r.y,r.width,r.height].map(Math.round)}));
+if(PART==='core'){
+await go();await p.locator('button',{hasText:'[tiles]'}).click();await p.waitForTimeout(500);ok('opens one pane',await n()===1);
+await click('[|]');await p.waitForTimeout(500);ok('split right',await n()===2,JSON.stringify(await box()));
+await click('[-]');await p.waitForTimeout(500);ok('split down',await n()===3,JSON.stringify(await box()));
+const f=p.frames().filter(x=>x!==p.mainFrame());
+ok('all panes load',f.length===3&&(await Promise.all(f.map(x=>x.locator('#h').count()))).every(c=>c===1));
+ok('mono + square inside pane',await f[0].evaluate(()=>getComputedStyle(document.querySelector('p')).fontFamily.includes('Cascadia')&&getComputedStyle(document.querySelector('p')).fontSize==='13px'));
+ok('site outside panes unstyled',await p.evaluate(()=>!getComputedStyle(document.querySelector('#h')).fontFamily.includes('Cascadia')));
+const lab=(f,q)=>f.locator(q).getAttribute('aria-label');ok('session list stays open before a session is picked',await lab(f[0],'#sb')==='Close sidebar');
+await f[0].locator('#go').click();await f[0].evaluate(()=>document.getElementById('h').textContent='session_x');await p.waitForTimeout(3500);ok('session list hides once picked',await lab(f[0],'#sb')==='Open sidebar');ok('tab title follows navigation',(await p.locator('#claude-tiles').innerText()).includes('session_x'));
+await f[0].locator('textarea').click();await p.keyboard.press('Alt+Shift+Equal');await p.waitForTimeout(500);ok('shortcut works while typing in pane',await n()===4);
+await p.keyboard.press('Alt+Shift+KeyW');await p.waitForTimeout(300);ok('close pane',await n()===3);
+const b0=await box();const x=b0[0][0]+b0[0][2]+2;await p.mouse.move(x,400);await p.mouse.down();await p.mouse.move(x-250,400,{steps:5});await p.mouse.up();const b1=await box();ok('drag divider',Math.abs(b0[0][2]-b1[0][2]-250)<5,b0[0][2]+'->'+b1[0][2]);
+await p.screenshot({path:'shots/shot.png'});
+await click('[z]');await p.waitForTimeout(200);ok('zoom',await p.evaluate(()=>[...document.querySelectorAll('#claude-tiles iframe')].filter(f=>f.style.visibility==='visible').length)===1);await click('[z]');
+await click('[exit]');ok('exit restores page',await n()===0);
+}
+if(PART==='states'){await go();
+
+await p.evaluate(()=>localStorage.setItem('claude-tiles-layout',JSON.stringify({dir:'row',ratio:.5,a:{dir:'col',ratio:.5,a:{url:'/code/busy'},b:{url:'/code/idle'}},b:{dir:'col',ratio:.5,a:{url:'/code/bg'},b:{url:'/code/ask'}}})));
+await go('#tiles');await p.waitForTimeout(3000);
+const dots=()=>p.evaluate(()=>[...document.querySelectorAll('#claude-tiles button span')].map(d=>d.style.background));
+console.log('dots work/idle/bg/ask',await dots(),'bar',(await p.locator('#claude-tiles > div').first().innerText()).replace(/\n/g,' '));
+const bf=p.frames().find(x=>x.url().endsWith('/busy'));
+console.log('transcript',await bf.evaluate(()=>{const q=s=>document.querySelector(s),c=getComputedStyle(q('.col')),b=q('.bubble');return{tagged:q('#sc').hasAttribute('data-ct-scroll'),width:q('.col').clientWidth,pane:innerWidth,gap:c.rowGap,spacerKept:c.paddingTop,side:c.paddingLeft,bubble:getComputedStyle(b).padding,height:q('#sc').scrollHeight,textLeft:q('.row p:not(.bubble p)').getBoundingClientRect().x,textW:q('.row p:not(.bubble p)').clientWidth,toolRow:q('.tool').parentElement.clientHeight}}));
+ok('tabs show session names',(await p.locator('#claude-tiles > div').first().innerText()).includes('1:Demo busy'));
+await bf.evaluate(()=>{const s=document.querySelector('#sc');s.style.width='50%';const d=document.createElement('div');d.className='row';d.id='late';const q=document.createElement('p');q.textContent='Arrived with the side panel open';d.append(q);document.querySelector('.col').append(d)});await p.waitForTimeout(800);
+ok('no indent beside side panel',await bf.evaluate(()=>document.querySelector('#late p').getBoundingClientRect().x)===8);await bf.evaluate(()=>{document.querySelector('#sc').style.width=''});
+for(let i=0;i<4;i++){await p.screenshot({path:`shots/w${i}.png`});await p.waitForTimeout(230)}
+console.log('fps',await p.evaluate(()=>new Promise(r=>{let n=0,t=performance.now();const f=()=>{n++;performance.now()-t>1000?r(n):requestAnimationFrame(f)};f()})));
+const lab=(f,q)=>f.locator(q).getAttribute('aria-label');
+ok('both panels start hidden',await lab(bf,'#pb')==='Show side panel'&&await lab(bf,'#sb')==='Open sidebar');
+const pb=()=>bf.locator('#pb').getAttribute('aria-label');
+const fs0=await bf.evaluate(()=>getComputedStyle(document.querySelector('.row p')).fontSize);await click('[A+]');await click('[A+]');ok('text size buttons',fs0==='13px'&&await bf.evaluate(()=>getComputedStyle(document.querySelector('.row p')).fontSize)==='15px');await click('[A-]');await click('[A-]');
+await p.setViewportSize({width:2400,height:900});await p.waitForTimeout(1200);ok('panel auto-opened by widening is closed',await pb()==='Show side panel');
+await p.setViewportSize({width:1366,height:900});await p.waitForTimeout(3200);await bf.locator('#pb').click();await p.waitForTimeout(800);await p.setViewportSize({width:2400,height:900});await p.waitForTimeout(1200);ok('panel you opened stays open',await pb()==='Hide side panel');
+await bf.locator('#pb').click();await p.setViewportSize({width:1366,height:900});
+await click('[z]');await p.setViewportSize({width:2400,height:1400});await p.waitForTimeout(900);console.log('zoomed out',await bf.evaluate(()=>({pane:innerWidth,text:document.querySelectorAll('.row p')[2].clientWidth})));await p.setViewportSize({width:1366,height:900});await click('[z]');const pic=()=>bf.evaluate(()=>{const g=q=>document.querySelector(q).getBoundingClientRect(),i=g('.th img'),t=g('.pic p'),n=g('.after p');return{h:Math.round(i.height),w:Math.round(i.width),under:i.top>=t.bottom,clear:n.top>=i.bottom,left:i.left<20}});
+const good=o=>o.h===180&&o.w>100&&o.under&&o.clear&&o.left;
+ok('preview large, under its label, covering nothing',good(await pic()),JSON.stringify(await pic()));
+await bf.evaluate(()=>{const o=document.querySelector('.side'),n=document.createElement('span');n.className='side';for(const c of o.children)n.append(c.cloneNode(true));o.replaceWith(n)});await p.waitForTimeout(900);
+ok('same after the site redraws it',good(await pic()),JSON.stringify(await pic()));await p.screenshot({path:'shots/pic.png'});
+ok('version shown',(await p.locator('#claude-tiles > div').first().innerText()).includes('v'+src.match(/@version\s+(\S+)/)[1]));
+ok('table lines visible',await bf.evaluate(()=>{const c=getComputedStyle(document.querySelector('td'));return parseFloat(c.borderLeftWidth)>=1&&c.borderLeftStyle==='solid'&&/0\.45/.test(c.borderLeftColor)}),await bf.evaluate(()=>getComputedStyle(document.querySelector('td')).borderLeftColor));
+ok('arrow stays next to its label',await bf.evaluate(()=>{const a=document.querySelector('.ar').getBoundingClientRect(),t=document.querySelector('.pic p').getBoundingClientRect();return a.top<t.bottom&&a.left>=t.right&&a.left-t.right<12}));
+ok('picture on its own line under the text',await bf.evaluate(()=>{const i=document.querySelector('.pic img').getBoundingClientRect(),t=document.querySelector('.pic p').getBoundingClientRect();return i.top>=t.bottom&&i.left<20}));
+await click('[exit]');await p.evaluate(()=>localStorage.setItem('claude-tiles-layout',JSON.stringify({dir:'row',ratio:.5,a:{url:'/code/session_x'},b:{dir:'col',ratio:.5,a:{url:'/code'},b:{url:'/code'}}})));
+await go('#tiles');ok('reopens saved layout',await n()===3&&p.frames().some(x=>x.url().endsWith('/code/session_x')));
+}
+if(PART==='orb'){await go();await p.evaluate(()=>localStorage.setItem('claude-tiles-layout',JSON.stringify({dir:'row',ratio:.5,a:{url:'/code/busy'},b:{url:'/code/bg'}})));await go('#tiles');await p.waitForTimeout(2000);
+const [bf,gf]=['busy','bg'].map(n=>p.frames().find(x=>x.url().endsWith('/'+n)));
+const hue=async i=>{const c=(await p.evaluate(()=>[...document.querySelectorAll('#claude-tiles button span')].map(d=>d.style.background)))[i].match(/\d+/g).map(Number);return c[0]>200&&c[2]<60?'red':c[0]<60&&c[2]>150?'cyan':'mid '+c};
+ok('animated background line reads as working',await hue(1)==='red');
+await bf.evaluate(()=>{finish();document.querySelector('textarea').value='draft';let n=5;window.iv=setInterval(()=>document.querySelector('.tm').textContent='Running tests 1m '+(n++)+'s',1000)});
+await gf.evaluate(()=>{const s=document.querySelector('#sc');document.querySelector('.col').style.minHeight='3000px';s.scrollTop=0;document.querySelector('.st').remove()});
+await p.waitForTimeout(8500);
+ok('typing a draft while it works stays red',await hue(0)==='red');ok('scrolled up with background work stays red',await hue(1)==='red');
+await bf.evaluate(()=>clearInterval(iv));await gf.evaluate(()=>{const s=document.querySelector('#sc');s.scrollTop=s.scrollHeight});
+await p.waitForTimeout(2500);ok('short pause does not turn cyan',await hue(0)==='red'&&await hue(1)==='red');
+await p.waitForTimeout(12000);ok('cyan once really done',await hue(0)==='cyan'&&await hue(1)==='cyan',await hue(0)+' '+await hue(1));
+}}finally{const s=await b.newBrowserCDPSession();await s.send('Browser.close').catch(()=>{});srv.close();setTimeout(()=>{try{fs.rmSync(profile,{recursive:true,force:true})}catch(e){console.log('cleanup',e.code)};console.log('failures',bad);process.exit(bad?1:0)},2500)}

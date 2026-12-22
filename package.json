@@ -1,0 +1,8 @@
+{
+  "name": "claude-tiles",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "scripts": { "test": "node test.mjs" },
+  "devDependencies": { "playwright-core": "^1.50.0" }
+}
