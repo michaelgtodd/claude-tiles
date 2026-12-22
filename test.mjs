@@ -30,10 +30,16 @@ const srv=http.createServer((q,r)=>{if(q.url==='/i.svg'){r.setHeader('content-ty
 const ch=spawn(CHROME,['--headless=new','--remote-debugging-port='+DBG,'--user-data-dir='+profileArg,'--no-first-run','about:blank'],{stdio:'ignore'});
 let b;for(let i=0;i<40&&!b;i++){try{b=await chromium.connectOverCDP('http://127.0.0.1:'+DBG)}catch{await new Promise(r=>setTimeout(r,500))}}
 if(!b){console.log('no browser');ch.kill();process.exit(1)}
+// Userscript managers run the script in the page or in an isolated world; ISOLATED=1 tests the second.
+const inject=async p=>{if(!process.env.ISOLATED)return p.evaluate(src);
+ const s=await p.context().newCDPSession(p),{frameTree}=await s.send('Page.getFrameTree');
+ const {executionContextId}=await s.send('Page.createIsolatedWorld',{frameId:frameTree.frame.id,worldName:'userscript'});
+ const r=await s.send('Runtime.evaluate',{expression:src,contextId:executionContextId});
+ if(r.exceptionDetails)throw new Error(r.exceptionDetails.exception?.description||r.exceptionDetails.text)};
 let bad=0;const ok=(n,c,x='')=>{if(!c)bad++;console.log(c?'PASS':'FAIL',n,x)};
 try{
 const ctx=await b.newContext({viewport:{width:1366,height:900}});const p=await ctx.newPage();p.on('pageerror',e=>ok('page error',false,e.message));
-const go=async(h='')=>{await p.goto('about:blank');await p.goto(`http://127.0.0.1:${PORT}/code`+h);await p.evaluate(src);await p.waitForTimeout(700)};
+const go=async(h='')=>{await p.goto('about:blank');await p.goto(`http://127.0.0.1:${PORT}/code`+h);await inject(p);await p.waitForTimeout(700)};
 const n=()=>p.locator('#claude-tiles iframe').count(); const click=t=>p.locator('#claude-tiles button',{hasText:t}).first().click();
 const box=()=>p.evaluate(()=>[...document.querySelectorAll('#claude-tiles iframe')].map(f=>{const r=f.getBoundingClientRect();return[r.x,r.y,r.width,r.height].map(Math.round)}));
 if(PART==='core'){

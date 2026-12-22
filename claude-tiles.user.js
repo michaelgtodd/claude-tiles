@@ -4,10 +4,11 @@
 // @homepageURL  https://github.com/michaelgtodd/claude-tiles
 // @license      MIT
 // @description  Terminal-style split panes for claude.ai/code sessions
-// @version      0.6.0
+// @version      0.6.1
 // @match        https://claude.ai/*
 // @run-at       document-end
 // @noframes
+// @inject-into  content
 // @grant        none
 // @downloadURL  https://raw.githubusercontent.com/michaelgtodd/claude-tiles/main/claude-tiles.user.js
 // @updateURL    https://raw.githubusercontent.com/michaelgtodd/claude-tiles/main/claude-tiles.user.js
@@ -28,7 +29,7 @@
   'use strict';
   if (window.top !== window) return;
 
-  const VERSION = '0.6.0';
+  const VERSION = '0.6.1';
 
   // ---- tweak these ----
   const FONT = '"Cascadia Mono", "JetBrains Mono", ui-monospace, Menlo, Consolas, monospace';
