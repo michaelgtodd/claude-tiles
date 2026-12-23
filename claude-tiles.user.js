@@ -4,7 +4,7 @@
 // @homepageURL  https://github.com/michaelgtodd/claude-tiles
 // @license      MIT
 // @description  Terminal-style split panes for claude.ai/code sessions
-// @version      0.6.1
+// @version      0.6.2
 // @match        https://claude.ai/*
 // @run-at       document-end
 // @noframes
@@ -29,7 +29,7 @@
   'use strict';
   if (window.top !== window) return;
 
-  const VERSION = '0.6.1';
+  const VERSION = '0.6.2';
 
   // ---- tweak these ----
   const FONT = '"Cascadia Mono", "JetBrains Mono", ui-monospace, Menlo, Consolas, monospace';
@@ -114,7 +114,7 @@
     /* The site holds a preview to one line of text; let every wrapper grow with it. */
     [data-ct-scroll] :is([data-ct-media], [data-ct-media] :is(div, span)) {
       height: auto !important; max-height: none !important; max-width: 100% !important;
-      flex-wrap: wrap !important; }
+      flex-wrap: wrap !important; align-items: flex-start !important; }
     [data-ct-scroll] [data-ct-media] button:has(img) {
       height: auto !important; width: auto !important; min-width: 0 !important;
       max-width: 100% !important; padding: 0 !important; }
@@ -481,28 +481,34 @@
       if (!pane.scroll) return;
       pane.scroll.setAttribute('data-ct-scroll', '');
     }
+    const inFlow = (up, e) => [...up.children].filter((x) => {
+      const c = win.getComputedStyle(x);
+      return x !== e && !/absolute|fixed/.test(c.position) && c.display !== 'none';
+    });
     for (const img of pane.scroll.querySelectorAll('img')) {
       if (img.closest('[data-ct-media]')) continue;
       const b = img.getBoundingClientRect();
       if (!img.complete || b.width < 16 || b.height < 16) continue; // not loaded yet, or hidden
+      // Take the outermost line of text the picture sits beside. Rows inside it, such
+      // as a strip of several pictures, then grow as part of the picture's own line.
+      const link = img.closest('button, a');
+      let row = null, media = null;
       for (let e = img, k = 0; k < 9 && e.parentElement && e !== pane.scroll; e = e.parentElement, k++) {
         const up = e.parentElement, c = win.getComputedStyle(up);
-        const others = [...up.children].filter((x) => x !== e
-          && !/absolute|fixed/.test(win.getComputedStyle(x).position)
-          && win.getComputedStyle(x).display !== 'none');
         // The site redraws rows, so a new picture can turn up in one already arranged.
-        const again = up.hasAttribute('data-ct-stack');
-        const beside = /flex/.test(c.display) && !/column/.test(c.flexDirection)
-          && !!img.closest('button, a') && up.contains(img.closest('button, a'))
-          && others.some((x) => x.textContent.trim() && x.getBoundingClientRect().left < b.left - 8);
-        if (!again && !beside) continue;
-        // Keep the rest of the row (label, arrow) side by side on the first line.
-        up.style.setProperty('--ct-cols', others.length > 1
-          ? `repeat(${others.length - 1}, minmax(0, max-content)) minmax(min-content, 1fr)` : 'minmax(0, 1fr)');
-        up.setAttribute('data-ct-stack', '');
-        e.setAttribute('data-ct-media', '');
-        break;
+        if (up.hasAttribute('data-ct-stack')) { row = up; media = e; break; }
+        if (row && up.clientHeight > 70) break; // past the line, into the page's layout
+        if (!link || !up.contains(link) || !/flex/.test(c.display) || /column/.test(c.flexDirection)) continue;
+        if (inFlow(up, e).some((x) => x.textContent.trim() && !x.querySelector('img')
+          && x.getBoundingClientRect().left < b.left - 8)) { row = up; media = e; }
       }
+      if (!row) continue;
+      // Keep the rest of the row (label, arrow) side by side on the first line.
+      const others = inFlow(row, media).length;
+      row.style.setProperty('--ct-cols', others > 1
+        ? `repeat(${others - 1}, minmax(0, max-content)) minmax(min-content, 1fr)` : 'minmax(0, 1fr)');
+      row.setAttribute('data-ct-stack', '');
+      media.setAttribute('data-ct-media', '');
     }
     const fresh = [...pane.scroll.querySelectorAll('div, section, article, main')]
       .filter((e) => !pane.boxed.has(e));
