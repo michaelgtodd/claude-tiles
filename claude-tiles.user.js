@@ -4,7 +4,7 @@
 // @homepageURL  https://github.com/michaelgtodd/claude-tiles
 // @license      MIT
 // @description  Terminal-style split panes for claude.ai/code sessions
-// @version      0.7.5
+// @version      0.8.0
 // @match        https://claude.ai/*
 // @run-at       document-end
 // @noframes
@@ -21,6 +21,7 @@
 //   Split right/down  Alt+Shift+=   Alt+Shift+-
 //   Move focus        Alt+arrows
 //   Zoom / close      Alt+Shift+Z   Alt+Shift+W
+//   Reopen closed     Alt+Shift+R
 //   Text size         Alt+Shift+.   Alt+Shift+,   (panels stay put, unlike browser zoom)
 //   Report            Alt+Shift+D   copies page structure and why the orb changed color
 //
@@ -29,7 +30,7 @@
   'use strict';
   if (window.top !== window) return;
 
-  const VERSION = '0.7.5';
+  const VERSION = '0.8.0';
 
   // ---- tweak these ----
   const FONT = '"Cascadia Mono", "JetBrains Mono", ui-monospace, Menlo, Consolas, monospace';
@@ -188,14 +189,45 @@
     focused = add.id; zoomed = false;
     render(); save();
   }
+  // Sessions closed here, newest last: {url, dir, ratio, first, by}. `by` is what the
+  // pane sat beside; it only lasts until the tiles are closed or the page reloads.
+  const CLOSED_KEY = 'claude-tiles-closed';
+  let closed = [];
+  try {
+    closed = JSON.parse(localStorage.getItem(CLOSED_KEY)).filter((c) => safeUrl(c.url) !== HOME)
+      .map((c) => ({ url: c.url, dir: c.dir === 'col' ? 'col' : 'row', first: !!c.first,
+        ratio: Math.min(0.9, Math.max(0.1, Number(c.ratio) || 0.5)) }));
+  } catch { /* none yet, or private mode */ }
+  function saveClosed() {
+    closed = closed.slice(-10);
+    try { localStorage.setItem(CLOSED_KEY, JSON.stringify(closed.map(({ by, ...c }) => c))); } catch { /* private mode */ }
+  }
+  function reopen() {
+    const was = closed.pop();
+    if (!was) return;
+    saveClosed();
+    stopTyping(); typing = 0; zoomed = false;
+    const inTree = (n) => n === was.by || (!!n.dir && (inTree(n.a) || inTree(n.b)));
+    const back = leaf(was.url), beside = was.by && inTree(tree) ? was.by : current();
+    tree = replace(tree, beside, (n) => ({ dir: was.dir, ratio: was.ratio,
+      a: was.first ? back : n, b: was.first ? n : back }));
+    focused = back.id;
+    render(); save();
+  }
   function closePane() {
     const gone = current();
     if (!tree.dir) return hide();
     typing = 0;
+    whereIs(gone); // it may have changed session since the last poll
+    const keep = (n, first) => {
+      if (gone.url !== HOME) closed.push({ url: gone.url, dir: n.dir, ratio: n.ratio, first, by: first ? n.b : n.a });
+      saveClosed();
+      return first ? n.b : n.a;
+    };
     const prune = (n) => {
       if (!n.dir) return n;
-      if (n.a === gone) return n.b;
-      if (n.b === gone) return n.a;
+      if (n.a === gone) return keep(n, true);
+      if (n.b === gone) return keep(n, false);
       n.a = prune(n.a); n.b = prune(n.b);
       return n;
     };
@@ -234,7 +266,7 @@
     else if (!root) return;
     else if (e.shiftKey) act = {
       Equal: () => split('row'), Minus: () => split('col'),
-      KeyW: closePane, KeyZ: toggleZoom, KeyD: report,
+      KeyW: closePane, KeyR: reopen, KeyZ: toggleZoom, KeyD: report,
       Period: () => resizeText(1), Comma: () => resizeText(-1) }[e.code];
     else act = {
       ArrowLeft: () => move(-1, 0), ArrowRight: () => move(1, 0),
@@ -380,6 +412,7 @@
     button('[-]', 'Split down (Alt+Shift+-)', () => split('col'));
     button('[z]', 'Zoom pane (Alt+Shift+Z)', toggleZoom, zoomed || typing);
     button('[x]', 'Close pane (Alt+Shift+W)', closePane);
+    if (closed.length) button('[undo]', 'Reopen the last closed pane (Alt+Shift+R)', reopen);
     if (vv) button('[?]', 'Copy a layout report (Alt+Shift+D)', () => report(true));
     button('[exit]', 'Back to normal claude.ai (Alt+Shift+T)', hide);
   }
@@ -390,7 +423,7 @@
   // the pane being typed in, then undo the slide.
   const vv = touch || IOS ? window.visualViewport : null;
   let typing = 0; // id of the pane being typed in while the keyboard is up
-  let tall = 0, tallAt = 0, fitH = 0, fitTimer = 0, upAt = 0, nudges = 0, sizes = [];
+  let tall = 0, tallAt = 0, fitH = 0, fitTimer = 0, downAt = 0, nudges = 0, sizes = [];
   const fitSoon = () => { if (!fitTimer) fitTimer = setTimeout(() => { fitTimer = 0; fit(); }, 80); };
   const EDITABLE = 'textarea, input, [contenteditable]:not([contenteditable="false"])';
   // The keyboard's height at each screen width, so the tiles can make room as it starts
@@ -420,6 +453,11 @@
     try { frames.get(typing)?.contentDocument.activeElement?.blur(); } catch { /* mid-load */ }
     fitSoon();
   }
+  // Note every size as it comes: fit() runs less often and could miss the ones that matter.
+  function onView() {
+    if (tall - vv.height > 120) downAt = 0;
+    fitSoon();
+  }
   function editing() {
     for (const [id, f] of frames) {
       if (document.activeElement !== f) continue;
@@ -437,15 +475,19 @@
     const gap = Math.round(tall - vv.height), up = gap > 120, kb = kbs[innerWidth];
     if (guessUntil && (!id || Math.abs(gap - kb) <= 2)) guessUntil = 0; // it came, or was called off
     const guessing = now < guessUntil;
+    const missed = guessUntil && !guessing && !up;
     if (guessUntil && !guessing) { guessUntil = 0; if (!up) learn(0); } // a hardware keyboard, most likely
     const next = id && (up || guessing) ? id : 0;
     // Sizes jump about while the keyboard moves: only believe it has gone after a moment,
     // unless the text field was left and the space is back.
-    if (id && up) { upAt = now; if (!guessing) learn(gap); }
-    else if (!guessing && typing && (id || up) && now - upAt < (id ? 400 : 700)) return fitSoon();
+    if (id && up) { downAt = 0; if (!guessing) learn(gap); }
+    else if (!guessing && !missed && typing && (id || up)) {
+      downAt = downAt || now;
+      if (now - downAt < (id ? 400 : 700)) return fitSoon();
+    }
     const h = Math.round(guessing ? tall - kb : vv.height);
     if (next !== typing || Math.abs(h - fitH) > 2) {
-      typing = next; fitH = h; nudges = 0;
+      typing = next; fitH = h; nudges = 0; downAt = 0;
       if (next) focused = next;
       Object.assign(root.style, { bottom: 'auto', height: h + 'px' });
       layout(); paint();
@@ -484,13 +526,14 @@
 
   // Remember where each pane has navigated, and refresh the tab titles.
   let last = '';
+  function whereIs(l) {
+    try {
+      const loc = frames.get(l.id).contentWindow.location;
+      if (loc.origin === location.origin) l.url = safeUrl(loc.pathname + loc.search);
+    } catch { /* mid-load or error page */ }
+  }
   function poll() {
-    for (const l of leaves()) {
-      try {
-        const loc = frames.get(l.id).contentWindow.location;
-        if (loc.origin === location.origin) l.url = safeUrl(loc.pathname + loc.search);
-      } catch { /* mid-load or error page */ }
-    }
+    leaves().forEach(whereIs);
     const now = [...panes.values()].map((p) => p.name).join('\n');
     if (now !== last) { last = now; paint(); }
     save();
@@ -925,7 +968,7 @@
     addEventListener('resize', layout);
     if (vv) {
       lock(); fit();
-      for (const t of ['resize', 'scroll']) vv.addEventListener(t, fitSoon);
+      for (const t of ['resize', 'scroll']) vv.addEventListener(t, onView);
     }
     timer = setInterval(poll, 2000);
     watcher = setInterval(watch, 500);
@@ -934,7 +977,7 @@
   function hide() {
     if (!root) return;
     save(); clearInterval(timer); clearInterval(watcher); cancelAnimationFrame(raf); removeEventListener('resize', layout);
-    if (vv) for (const t of ['resize', 'scroll']) vv.removeEventListener(t, fitSoon);
+    if (vv) for (const t of ['resize', 'scroll']) vv.removeEventListener(t, onView);
     clearTimeout(fitTimer); fitTimer = 0; typing = 0; fitH = 0; guessUntil = 0; unlock?.();
     root.remove(); root = null; frames.clear(); panes.clear(); dividers = []; zoomed = false; last = '';
     if (launcher) launcher.style.display = '';
@@ -953,8 +996,8 @@
   document.addEventListener('keydown', onKey, true);
   addLauncher();
   setInterval(addLauncher, 3000); // the site may replace the page's nodes
-  let reopen = false;
-  try { reopen = !!sessionStorage.getItem(OPEN_KEY); sessionStorage.removeItem(OPEN_KEY); } catch { /* private mode */ }
-  if (reopen) openTiles(); // even if the site dropped the ending, so this cannot loop
+  let resume = false;
+  try { resume = !!sessionStorage.getItem(OPEN_KEY); sessionStorage.removeItem(OPEN_KEY); } catch { /* private mode */ }
+  if (resume) openTiles(); // even if the site dropped the ending, so this cannot loop
   else if (location.hash === '#tiles') show();
 })();

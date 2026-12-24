@@ -62,6 +62,18 @@ await click('[z]');await p.waitForTimeout(200);ok('zoom',await p.evaluate(()=>[.
 await click('[z]');await p.locator('#claude-tiles button',{hasText:/^2:/}).click();await p.waitForTimeout(300);
 ok('zoomed: another tab opens zoomed too',await p.evaluate(()=>[...document.querySelectorAll('#claude-tiles iframe')].map(f=>f.style.visibility).join())==='hidden,visible,hidden');await click('[z]');
 await click('[exit]');ok('exit restores page',await n()===0);
+await p.evaluate(()=>{localStorage.removeItem('claude-tiles-closed');localStorage.setItem('claude-tiles-layout',JSON.stringify({dir:'row',ratio:.3,a:{url:'/code'},b:{dir:'col',ratio:.6,a:{url:'/code/busy'},b:{url:'/code/idle'}}}))});
+await go('#tiles');await p.waitForTimeout(500);
+const urls=()=>p.evaluate(()=>[...document.querySelectorAll('#claude-tiles iframe')].map(f=>{const r=f.getBoundingClientRect();return[f.contentWindow.location.pathname,...[r.x,r.y,r.width,r.height].map(Math.round)].join(' ')}).sort().join('|'));
+const undo=p.locator('#claude-tiles button',{hasText:'[undo]'}),tab=k=>p.locator('#claude-tiles button',{hasText:new RegExp('^'+k+':')}).click();
+const all=await urls();ok('no undo button until something is closed',await undo.count()===0);
+await tab(2);await click('[x]');await p.waitForTimeout(300);ok('closing a session offers undo',await n()===2&&await undo.count()===1);
+await undo.click();await p.waitForTimeout(700);ok('undo brings the same session back in place',await urls()===all,await urls());ok('and the button goes away',await undo.count()===0);
+await tab(3);await click('[x]');await tab(2);await click('[x]');await p.waitForTimeout(300);ok('two closed',await n()===1);
+await undo.click();await p.waitForTimeout(300);await p.keyboard.press('Alt+Shift+KeyR');await p.waitForTimeout(700);ok('undo twice restores both',await urls()===all,await urls());
+await tab(1);await click('[x]');await p.waitForTimeout(300);ok('an empty pane is not remembered',await n()===2&&await undo.count()===0);
+await tab(1);await p.frames().find(x=>x.url().endsWith('/busy')).evaluate(()=>history.pushState({},'','/code/session_new'));await click('[x]');await p.waitForTimeout(300);
+await go('#tiles');await p.waitForTimeout(300);await undo.click();await p.waitForTimeout(700);ok('still there after a reload, on the session last shown',await n()===2&&(await urls()).includes('/code/session_new'),await urls());
 }
 if(PART==='states'){await go();
 
@@ -143,8 +155,14 @@ ok('panes cannot slide up under the tab bar',slip.now===0&&slip.later===0,JSON.s
 ok('still typing in the same field',await low.evaluate(()=>document.activeElement.localName==='textarea'));
 ok('page underneath does not show through',await q.evaluate(()=>getComputedStyle(document.body).visibility==='hidden'));await q.screenshot({path:'shots/keyboard.png'});
 const moves=await q.evaluate(()=>new Promise(done=>{let n=0;const o=new MutationObserver(l=>n+=l.length);for(const f of document.querySelectorAll('#claude-tiles iframe'))o.observe(f,{attributes:true,attributeFilter:['style']});
- let i=0;const d=document.documentElement.dataset,t=setInterval(()=>{d.vh=i%2?400:820;d.vo=i%2?300:0;dispatchEvent(new Event('kb'));if(++i>40){clearInterval(t);d.vh=400;d.vo=0;dispatchEvent(new Event('kb'));setTimeout(()=>{o.disconnect();done(n)},300)}},50)}));
+ let i=0;const d=document.documentElement.dataset,set=up=>{d.vh=up?400:820;d.vo=up?300:0;dispatchEvent(new Event('kb'))};
+ // First evenly, then with the keyboard size showing for only 10ms in every 100.
+ const t=setInterval(()=>{if(i<20)set(i%2);else if(i%2){set(1);setTimeout(()=>{if(i<=40)set(0)},10)}if(++i>40){clearInterval(t);d.vh=400;d.vo=0;dispatchEvent(new Event('kb'));setTimeout(()=>{o.disconnect();done(n)},300)}},50)}));
 ok('rapid size changes do not move the panes',moves===0,moves);
+const blips=await q.evaluate(async()=>{let n=0;const o=new MutationObserver(l=>n+=l.length);for(const f of document.querySelectorAll('#claude-tiles iframe'))o.observe(f,{attributes:true,attributeFilter:['style']});
+ const d=document.documentElement.dataset,wait=t=>new Promise(r=>setTimeout(r,t)),set=h=>{d.vh=h;dispatchEvent(new Event('kb'))};
+ for(let i=0;i<10;i++){await wait(250);set(820);await wait(120);set(400)}await wait(200);o.disconnect();return n});
+ok('one short blip never moves the panes, whenever it comes',blips===0,blips);
 await kb(400,300,'1');await q.waitForTimeout(700);const st=await look();ok('follows if the page will not slide back',st.root[1]===300&&st.root[3]===400,JSON.stringify(st.root));
 await kb(820,0);await low.evaluate(()=>document.activeElement.blur());await q.waitForTimeout(1200);
 ok('keyboard down: the layout comes back',JSON.stringify(await look())===JSON.stringify(before));
