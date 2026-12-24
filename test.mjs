@@ -18,7 +18,7 @@ const tmp=wsl?execFileSync('wslpath',['-u',execFileSync('powershell.exe',['-NoPr
 const profile=fs.mkdtempSync(path.join(tmp,'claude-tiles-test-'));
 const profileArg=wsl?execFileSync('wslpath',['-w',profile]).toString().trim():profile;
 fs.mkdirSync('shots',{recursive:true});
-const PART=process.argv[2],N={core:0,states:1,orb:2,touch:3}[PART],PORT=8799-2*N,DBG=9377+N;
+const PART=process.argv[2],N={core:0,states:1,orb:2,touch:3}[PART],ISO=process.env.ISOLATED?1:0,PORT=8799-2*N-20*ISO,DBG=9377+N+10*ISO;
 const src=fs.readFileSync(new URL('./claude-tiles.user.js',import.meta.url),'utf8');
 const srv=http.createServer((q,r)=>{if(q.url==='/i.svg'){r.setHeader('content-type','image/svg+xml');return r.end('<svg xmlns="http://www.w3.org/2000/svg" width="60" height="60"><rect width="60" height="60" fill="#48c"/></svg>')}
  if(q.url==='/s.css'){r.setHeader('content-type','text/css');return r.end('.off{position:fixed;left:-300px;top:10px;width:280px}.sr{position:absolute;width:1px;height:1px;overflow:hidden;margin:0}.th{width:36px;height:42px;overflow:hidden}.th img{width:36px;height:300px;object-fit:cover;display:block}.pic{display:flex;align-items:center;gap:4px;position:relative}.side{order:9999;margin-left:auto;display:inline-flex;height:1lh;flex-shrink:0;align-items:center}.w1{display:flex;height:24px;flex-shrink:0;align-items:center;gap:8px}.w2{display:flex;height:24px;align-items:center;gap:4px}.ct{display:contents}.th{height:24px;min-width:24px;max-width:44px;flex-shrink:0;overflow:hidden;border:1px solid #555;position:relative;padding:0}.th img{display:block;height:100%;width:auto;min-width:100%;max-width:100%;object-fit:cover;object-position:left top}body{margin:0;background:#1a1a1a;color:#eee;height:100vh;display:flex;flex-direction:column}header{padding:12px}#sc{flex:1;overflow-y:auto;min-height:0}.col{max-width:700px;margin:0 auto;padding:0 32px;display:flex;flex-direction:column;gap:24px}.row{padding:12px 24px;width:100%;box-sizing:border-box}.tool{height:32px;margin:6px 0;display:block}.bubble{background:#333;padding:16px;border-radius:12px}p{font-size:16px;margin:12px 0}')}
@@ -143,6 +143,14 @@ ok('rapid size changes do not move the panes',moves===0,moves);
 await kb(400,300,'1');await q.waitForTimeout(700);const st=await look();ok('follows if the page will not slide back',st.root[1]===300&&st.root[3]===400,JSON.stringify(st.root));
 await kb(820,0);await low.evaluate(()=>document.activeElement.blur());await q.waitForTimeout(1200);
 ok('keyboard down: the layout comes back',JSON.stringify(await look())===JSON.stringify(before));
+const zlit=()=>q.locator('#claude-tiles button',{hasText:'[z]'}).evaluate(b=>b.style.background==='rgb(95, 175, 255)');
+ok('zoom button unlit with panes showing',!await zlit());
+await low.locator('textarea').click();const early=await look();ok('next time, room is made before the keyboard arrives',early.root[3]===400&&!early.panes[0].on,JSON.stringify(early));
+await kb(400,0);await q.waitForTimeout(400);ok('zoom button lit while typing',await zlit());
+await q.locator('#claude-tiles button',{hasText:'[z]'}).click();ok('zoom button closes the keyboard',await low.evaluate(()=>document.activeElement.localName!=='textarea'));
+await q.waitForTimeout(250);await kb(820,0);await q.waitForTimeout(300);ok('and brings the panes back, unlit',JSON.stringify(await look())===JSON.stringify(before)&&!await zlit());
+await low.locator('textarea').click();await q.waitForTimeout(1300);ok('no keyboard came: panes return while still in the field',JSON.stringify(await look())===JSON.stringify(before)&&await low.evaluate(()=>document.activeElement.localName==='textarea'));
+await low.evaluate(()=>document.activeElement.blur());await low.locator('textarea').click();await q.waitForTimeout(150);ok('and it does not guess again',JSON.stringify(await look())===JSON.stringify(before));await low.evaluate(()=>document.activeElement.blur());
 await kb(765,0);await q.waitForTimeout(400);const hw=await look();ok('hardware keyboard bar only trims the height',hw.root[3]===765&&hw.panes.every(x=>x.on));
 await kb(820,0);await q.waitForTimeout(400);await q.locator('#claude-tiles button',{hasText:'[exit]'}).click();ok('exit unlocks the page',await tiles()===0&&await q.evaluate(()=>!document.body.style.overflow&&!document.body.style.visibility&&!document.documentElement.style.overflow&&!document.documentElement.style.background));
 }

@@ -4,7 +4,7 @@
 // @homepageURL  https://github.com/michaelgtodd/claude-tiles
 // @license      MIT
 // @description  Terminal-style split panes for claude.ai/code sessions
-// @version      0.7.0
+// @version      0.7.1
 // @match        https://claude.ai/*
 // @run-at       document-end
 // @noframes
@@ -29,7 +29,7 @@
   'use strict';
   if (window.top !== window) return;
 
-  const VERSION = '0.7.0';
+  const VERSION = '0.7.1';
 
   // ---- tweak these ----
   const FONT = '"Cascadia Mono", "JetBrains Mono", ui-monospace, Menlo, Consolas, monospace';
@@ -183,7 +183,7 @@
   const current = () => leaves().find((l) => l.id === focused) || leaves()[0];
 
   function split(dir) {
-    const add = leaf(); typing = 0;
+    const add = leaf(); stopTyping(); typing = 0;
     tree = replace(tree, current(), (n) => ({ dir, ratio: 0.5, a: n, b: add }));
     focused = add.id; zoomed = false;
     render(); save();
@@ -241,7 +241,12 @@
     if (!act) return;
     e.preventDefault(); e.stopPropagation(); act();
   }
-  function toggleZoom() { zoomed = !zoomed; render(); }
+  function toggleZoom() {
+    // With the keyboard up the pane is already full size: close the keyboard, and the
+    // panes come back once it is out of the way.
+    if (typing) { zoomed = false; stopTyping(); return; }
+    zoomed = !zoomed; render();
+  }
 
   // Runs on every full load of a pane; in-page navigation keeps the document.
   function dress(frame, id) {
@@ -260,7 +265,11 @@
     sizePane(frame);
     doc.addEventListener('keydown', onKey, true);
     keepPanels(frame, doc, id);
-    if (vv) for (const t of ['focusin', 'focusout']) doc.addEventListener(t, fitSoon, true);
+    if (vv) {
+      doc.addEventListener('pointerdown', () => { tappedAt = performance.now(); }, true);
+      doc.addEventListener('focusin', (e) => expectKeyboard(id, e.target), true);
+      doc.addEventListener('focusout', fitSoon, true);
+    }
     const mark = () => { if (focused !== id) focus(id); };
     doc.addEventListener('pointerdown', mark, true);
   }
@@ -366,7 +375,7 @@
     button('[A+]', 'Larger text (Alt+Shift+.)', () => resizeText(1));
     button('[|]', 'Split right (Alt+Shift+=)', () => split('row'));
     button('[-]', 'Split down (Alt+Shift+-)', () => split('col'));
-    button('[z]', 'Zoom pane (Alt+Shift+Z)', toggleZoom, zoomed);
+    button('[z]', 'Zoom pane (Alt+Shift+Z)', toggleZoom, zoomed || typing);
     button('[x]', 'Close pane (Alt+Shift+W)', closePane);
     if (vv) button('[?]', 'Copy a layout report (Alt+Shift+D)', () => report(true));
     button('[exit]', 'Back to normal claude.ai (Alt+Shift+T)', hide);
@@ -380,33 +389,61 @@
   let typing = 0; // id of the pane being typed in while the keyboard is up
   let tall = 0, tallAt = 0, fitH = 0, fitTimer = 0, upAt = 0, nudges = 0, sizes = [];
   const fitSoon = () => { if (!fitTimer) fitTimer = setTimeout(() => { fitTimer = 0; fit(); }, 80); };
+  const EDITABLE = 'textarea, input, [contenteditable]:not([contenteditable="false"])';
+  // The keyboard's height at each screen width, so the tiles can make room as it starts
+  // to open and Safari has no need to slide the page.
+  const KB_KEY = 'claude-tiles-keyboard';
+  let kbs = {}, tappedAt = -Infinity, guessUntil = 0;
+  try { kbs = JSON.parse(localStorage.getItem(KB_KEY)) || {}; } catch { /* private mode */ }
+  function learn(height) {
+    if (kbs[innerWidth] === height) return;
+    if (height) kbs[innerWidth] = height; else delete kbs[innerWidth];
+    try { localStorage.setItem(KB_KEY, JSON.stringify(kbs)); } catch { /* private mode */ }
+  }
+  function expectKeyboard(id, target) {
+    const now = performance.now();
+    // Only a tap opens the keyboard; the site also moves focus by itself.
+    if (root && !typing && now - tappedAt < 1000 && kbs[innerWidth] > 120 && target.matches?.(EDITABLE)) {
+      guessUntil = now + 900; setTimeout(fitSoon, 920); fit(id);
+    } else fitSoon();
+  }
+  function stopTyping() {
+    try { frames.get(typing)?.contentDocument.activeElement?.blur(); } catch { /* mid-load */ }
+    fitSoon();
+  }
   function editing() {
     for (const [id, f] of frames) {
       if (document.activeElement !== f) continue;
       try {
-        if (f.contentDocument.activeElement?.matches('textarea, input, [contenteditable]:not([contenteditable="false"])')) return id;
+        if (f.contentDocument.activeElement?.matches(EDITABLE)) return id;
       } catch { /* mid-load */ }
     }
     return 0;
   }
-  function fit() {
+  function fit(tapped = 0) {
     if (!root || !vv || vv.scale > 1.02) return; // leave pinch zoom alone
-    const id = editing(), now = performance.now();
+    const id = editing() || tapped, now = performance.now();
     if (innerWidth !== tallAt || (!id && !typing)) { tall = 0; tallAt = innerWidth; }
     tall = Math.max(tall, vv.height, innerHeight);
-    const next = id && tall - vv.height > 120 ? id : 0;
-    // Sizes jump about while the keyboard moves: only believe it has gone after a moment.
-    if (next) upAt = now;
-    else if (typing && now - upAt < 400) return fitSoon();
-    const h = Math.round(vv.height);
+    const gap = Math.round(tall - vv.height), up = gap > 120, kb = kbs[innerWidth];
+    if (guessUntil && (!id || Math.abs(gap - kb) <= 2)) guessUntil = 0; // it came, or was called off
+    const guessing = now < guessUntil;
+    if (guessUntil && !guessing) { guessUntil = 0; if (!up) learn(0); } // a hardware keyboard, most likely
+    const next = id && (up || guessing) ? id : 0;
+    // Sizes jump about while the keyboard moves: only believe it has gone after a moment,
+    // unless the text field was left and the space is back.
+    if (id && up) { upAt = now; if (!guessing) learn(gap); }
+    else if (!guessing && typing && (id || up) && now - upAt < (id ? 400 : 700)) return fitSoon();
+    const h = Math.round(guessing ? tall - kb : vv.height);
     if (next !== typing || Math.abs(h - fitH) > 2) {
       typing = next; fitH = h; nudges = 0;
       if (next) focused = next;
       Object.assign(root.style, { bottom: 'auto', height: h + 'px' });
       layout(); paint();
-      sizes.push(`${new Date().toLocaleTimeString()} visible=${h} of ${Math.round(tall)} slid=${Math.round(vv.offsetTop)} typing=${!!next}`);
+      sizes.push(`${new Date().toLocaleTimeString()} visible=${h} of ${Math.round(tall)} slid=${Math.round(vv.offsetTop)} typing=${!!next}${guessing ? ' early' : ''}`);
       if (sizes.length > 30) sizes.shift();
     }
+    if (guessing) return; // let the keyboard finish moving
     // Ask Safari to slide back, a few times at most. If it will not, go where it is.
     const slid = vv.offsetTop > 1;
     if ((slid || scrollY > 0) && nudges < 3) { nudges++; scrollTo(0, 0); fitSoon(); }
@@ -870,7 +907,7 @@
     if (!root) return;
     save(); clearInterval(timer); clearInterval(watcher); cancelAnimationFrame(raf); removeEventListener('resize', layout);
     if (vv) for (const t of ['resize', 'scroll']) vv.removeEventListener(t, fitSoon);
-    clearTimeout(fitTimer); fitTimer = 0; typing = 0; fitH = 0; unlock?.();
+    clearTimeout(fitTimer); fitTimer = 0; typing = 0; fitH = 0; guessUntil = 0; unlock?.();
     root.remove(); root = null; frames.clear(); panes.clear(); dividers = []; zoomed = false; last = '';
     if (launcher) launcher.style.display = '';
   }
