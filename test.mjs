@@ -2,7 +2,7 @@
 // at once; `node test.mjs core` runs one. Set CHROME to use a particular browser.
 import http from 'http'; import fs from 'fs'; import os from 'os'; import path from 'path';
 import {spawn,execFileSync} from 'child_process'; import {chromium} from 'playwright-core';
-const GROUPS=['core','states','orb'];
+const GROUPS=['core','states','orb','touch'];
 if(!process.argv[2]){
  const codes=await Promise.all(GROUPS.map(g=>new Promise(done=>{let out='';const c=spawn(process.execPath,[process.argv[1],g]);
   c.stdout.on('data',d=>out+=d);c.stderr.on('data',d=>out+=d);c.on('close',code=>{console.log(`== ${g}\n${out}`);done(code)})})));
@@ -18,7 +18,7 @@ const tmp=wsl?execFileSync('wslpath',['-u',execFileSync('powershell.exe',['-NoPr
 const profile=fs.mkdtempSync(path.join(tmp,'claude-tiles-test-'));
 const profileArg=wsl?execFileSync('wslpath',['-w',profile]).toString().trim():profile;
 fs.mkdirSync('shots',{recursive:true});
-const PART=process.argv[2],N={core:0,states:1,orb:2}[PART],PORT=8799-2*N,DBG=9377+N;
+const PART=process.argv[2],N={core:0,states:1,orb:2,touch:3}[PART],PORT=8799-2*N,DBG=9377+N;
 const src=fs.readFileSync(new URL('./claude-tiles.user.js',import.meta.url),'utf8');
 const srv=http.createServer((q,r)=>{if(q.url==='/i.svg'){r.setHeader('content-type','image/svg+xml');return r.end('<svg xmlns="http://www.w3.org/2000/svg" width="60" height="60"><rect width="60" height="60" fill="#48c"/></svg>')}
  if(q.url==='/s.css'){r.setHeader('content-type','text/css');return r.end('.off{position:fixed;left:-300px;top:10px;width:280px}.sr{position:absolute;width:1px;height:1px;overflow:hidden;margin:0}.th{width:36px;height:42px;overflow:hidden}.th img{width:36px;height:300px;object-fit:cover;display:block}.pic{display:flex;align-items:center;gap:4px;position:relative}.side{order:9999;margin-left:auto;display:inline-flex;height:1lh;flex-shrink:0;align-items:center}.w1{display:flex;height:24px;flex-shrink:0;align-items:center;gap:8px}.w2{display:flex;height:24px;align-items:center;gap:4px}.ct{display:contents}.th{height:24px;min-width:24px;max-width:44px;flex-shrink:0;overflow:hidden;border:1px solid #555;position:relative;padding:0}.th img{display:block;height:100%;width:auto;min-width:100%;max-width:100%;object-fit:cover;object-position:left top}body{margin:0;background:#1a1a1a;color:#eee;height:100vh;display:flex;flex-direction:column}header{padding:12px}#sc{flex:1;overflow-y:auto;min-height:0}.col{max-width:700px;margin:0 auto;padding:0 32px;display:flex;flex-direction:column;gap:24px}.row{padding:12px 24px;width:100%;box-sizing:border-box}.tool{height:32px;margin:6px 0;display:block}.bubble{background:#333;padding:16px;border-radius:12px}p{font-size:16px;margin:12px 0}')}
@@ -33,10 +33,10 @@ const ch=spawn(CHROME,['--headless=new','--remote-debugging-port='+DBG,'--user-d
 let b;for(let i=0;i<40&&!b;i++){try{b=await chromium.connectOverCDP('http://127.0.0.1:'+DBG)}catch{await new Promise(r=>setTimeout(r,500))}}
 if(!b){console.log('no browser');ch.kill();process.exit(1)}
 // Userscript managers run the script in the page or in an isolated world; ISOLATED=1 tests the second.
-const inject=async p=>{if(!process.env.ISOLATED)return p.evaluate(src);
+const inject=async(p,pre='')=>{const code=pre+src;if(!process.env.ISOLATED)return p.evaluate(code);
  const s=await p.context().newCDPSession(p),{frameTree}=await s.send('Page.getFrameTree');
  const {executionContextId}=await s.send('Page.createIsolatedWorld',{frameId:frameTree.frame.id,worldName:'userscript'});
- const r=await s.send('Runtime.evaluate',{expression:src,contextId:executionContextId});
+ const r=await s.send('Runtime.evaluate',{expression:code,contextId:executionContextId});
  if(r.exceptionDetails)throw new Error(r.exceptionDetails.exception?.description||r.exceptionDetails.text)};
 let bad=0;const ok=(n,c,x='')=>{if(!c)bad++;console.log(c?'PASS':'FAIL',n,x)};
 try{
@@ -108,4 +108,42 @@ ok('typing a draft while it works stays red',await hue(0)==='red');ok('scrolled 
 await bf.evaluate(()=>clearInterval(iv));await gf.evaluate(()=>{const s=document.querySelector('#sc');s.scrollTop=s.scrollHeight});
 await p.waitForTimeout(2500);ok('short pause does not turn cyan',await hue(0)==='red'&&await hue(1)==='red');
 await p.waitForTimeout(12000);ok('cyan once really done',await hue(0)==='cyan'&&await hue(1)==='cyan',await hue(0)+' '+await hue(1));
-}}finally{const s=await b.newBrowserCDPSession();await s.send('Browser.close').catch(()=>{});srv.close();setTimeout(()=>{try{fs.rmSync(profile,{recursive:true,force:true})}catch(e){console.log('cleanup',e.code)};console.log('failures',bad);process.exit(bad?1:0)},2500)}
+}
+if(PART==='touch'){
+// Stand-in for iPad Safari: a visualViewport driven by attributes, so it works from either world. Not the real thing.
+const fake=`{const D=document.documentElement,t=new EventTarget(),n=(k,d)=>Number(D.dataset[k]??d);
+ Object.defineProperties(t,{height:{get:()=>n('vh',innerHeight)},offsetTop:{get:()=>n('vo',0)},scale:{get:()=>1}});
+ Object.defineProperty(window,'visualViewport',{value:t,configurable:true});addEventListener('kb',()=>t.dispatchEvent(new Event('resize')));
+ window.scrollTo=()=>{if(D.dataset.stuck)return;D.dataset.vo=0;t.dispatchEvent(new Event('scroll'))}};`;
+const c2=await b.newContext({viewport:{width:1180,height:820},hasTouch:true,isMobile:true,userAgent:'Mozilla/5.0 (iPad; CPU OS 26_0 like Mac OS X) AppleWebKit/605.1.15 Version/26.0 Safari/604.1'});
+const q=await c2.newPage();q.on('pageerror',e=>ok('page error',false,e.message));
+const U=`http://127.0.0.1:${PORT}`,tiles=()=>q.locator('#claude-tiles iframe').count();
+const kb=(vh,vo=0,stuck='')=>q.evaluate(([vh,vo,stuck])=>{const d=document.documentElement.dataset;d.vh=vh;d.vo=vo;d.stuck=stuck;dispatchEvent(new Event('kb'))},[vh,vo,stuck]);
+const look=()=>q.evaluate(()=>{const R=e=>{const r=e.getBoundingClientRect();return[r.x,r.y,r.width,r.height].map(Math.round)};return{root:R(document.querySelector('#claude-tiles')),panes:[...document.querySelectorAll('#claude-tiles iframe')].map(f=>({box:R(f),on:f.style.visibility==='visible'}))}});
+await q.goto(U+'/code/session_x');await inject(q,fake);await q.waitForTimeout(300);
+await Promise.all([q.waitForNavigation(),q.locator('button',{hasText:'[tiles]'}).click()]);
+ok('opens at the address with no app banner',q.url()===U+'/code#no_universal_links',q.url());
+await inject(q,fake);await q.waitForTimeout(700);
+ok('tiles reopen there, on the session you were in',await tiles()===1&&q.frames().some(f=>f.url().endsWith('/code/session_x')));
+await q.locator('#claude-tiles button',{hasText:'[exit]'}).click();
+await q.goto('about:blank');await q.goto(U+'/code');await inject(q,fake);await q.waitForTimeout(300);
+await Promise.all([q.waitForNavigation(),q.locator('button',{hasText:'[tiles]'}).click()]);ok('same from the session list',q.url()===U+'/code#no_universal_links');
+await q.evaluate(()=>localStorage.setItem('claude-tiles-layout',JSON.stringify({dir:'col',ratio:.5,a:{url:'/code/idle'},b:{url:'/code/busy'}})));
+await inject(q,fake);await q.waitForTimeout(1200);
+const before=await look();ok('fills the screen, both panes showing',before.root[3]===820&&before.panes.every(x=>x.on),JSON.stringify(before));
+const low=q.frames().find(f=>f.url().endsWith('/busy'));
+await low.locator('textarea').click();await kb(400,300);await q.waitForTimeout(600);
+const up=await look(),ta=await low.evaluate(()=>{const r=document.querySelector('textarea').getBoundingClientRect(),f=frameElement.getBoundingClientRect();return[r.top+f.top,r.bottom+f.top]});
+ok('keyboard up: the pane you type in fills the visible part',up.root[1]===0&&up.root[3]===400&&!up.panes[0].on&&up.panes[1].on&&up.panes[1].box[3]>300,JSON.stringify(up));
+ok('text field is above the keyboard',ta[0]>=0&&ta[1]<=400,JSON.stringify(ta));ok('still typing in the same field',await low.evaluate(()=>document.activeElement.localName==='textarea'));
+ok('page underneath does not show through',await q.evaluate(()=>getComputedStyle(document.body).visibility==='hidden'));await q.screenshot({path:'shots/keyboard.png'});
+const moves=await q.evaluate(()=>new Promise(done=>{let n=0;const o=new MutationObserver(l=>n+=l.length);for(const f of document.querySelectorAll('#claude-tiles iframe'))o.observe(f,{attributes:true,attributeFilter:['style']});
+ let i=0;const d=document.documentElement.dataset,t=setInterval(()=>{d.vh=i%2?400:820;d.vo=i%2?300:0;dispatchEvent(new Event('kb'));if(++i>40){clearInterval(t);d.vh=400;d.vo=0;dispatchEvent(new Event('kb'));setTimeout(()=>{o.disconnect();done(n)},300)}},50)}));
+ok('rapid size changes do not move the panes',moves===0,moves);
+await kb(400,300,'1');await q.waitForTimeout(700);const st=await look();ok('follows if the page will not slide back',st.root[1]===300&&st.root[3]===400,JSON.stringify(st.root));
+await kb(820,0);await low.evaluate(()=>document.activeElement.blur());await q.waitForTimeout(1200);
+ok('keyboard down: the layout comes back',JSON.stringify(await look())===JSON.stringify(before));
+await kb(765,0);await q.waitForTimeout(400);const hw=await look();ok('hardware keyboard bar only trims the height',hw.root[3]===765&&hw.panes.every(x=>x.on));
+await kb(820,0);await q.waitForTimeout(400);await q.locator('#claude-tiles button',{hasText:'[exit]'}).click();ok('exit unlocks the page',await tiles()===0&&await q.evaluate(()=>!document.body.style.overflow&&!document.body.style.visibility&&!document.documentElement.style.overflow&&!document.documentElement.style.background));
+}
+}finally{const s=await b.newBrowserCDPSession();await s.send('Browser.close').catch(()=>{});srv.close();setTimeout(()=>{try{fs.rmSync(profile,{recursive:true,force:true})}catch(e){console.log('cleanup',e.code)};console.log('failures',bad);process.exit(bad?1:0)},2500)}

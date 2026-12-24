@@ -4,7 +4,7 @@
 // @homepageURL  https://github.com/michaelgtodd/claude-tiles
 // @license      MIT
 // @description  Terminal-style split panes for claude.ai/code sessions
-// @version      0.6.2
+// @version      0.7.0
 // @match        https://claude.ai/*
 // @run-at       document-end
 // @noframes
@@ -29,7 +29,7 @@
   'use strict';
   if (window.top !== window) return;
 
-  const VERSION = '0.6.2';
+  const VERSION = '0.7.0';
 
   // ---- tweak these ----
   const FONT = '"Cascadia Mono", "JetBrains Mono", ui-monospace, Menlo, Consolas, monospace';
@@ -47,6 +47,8 @@
   const KEY = 'claude-tiles-layout';
   const HOME = '/code';
   const touch = matchMedia('(pointer: coarse)').matches;
+  const IOS = /iP(ad|hone|od)/.test(navigator.userAgent)
+    || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
   const BAR = touch ? 36 : 24;
   const GAP = touch ? 10 : 4;
   const PANE_CSS = `
@@ -181,7 +183,7 @@
   const current = () => leaves().find((l) => l.id === focused) || leaves()[0];
 
   function split(dir) {
-    const add = leaf();
+    const add = leaf(); typing = 0;
     tree = replace(tree, current(), (n) => ({ dir, ratio: 0.5, a: n, b: add }));
     focused = add.id; zoomed = false;
     render(); save();
@@ -189,6 +191,7 @@
   function closePane() {
     const gone = current();
     if (!tree.dir) return hide();
+    typing = 0;
     const prune = (n) => {
       if (!n.dir) return n;
       if (n.a === gone) return n.b;
@@ -204,7 +207,8 @@
   }
   function focus(id, into) {
     focused = id;
-    if (zoomed) render(); else paint();
+    if (typing) typing = id;
+    if (zoomed || typing) render(); else paint();
     if (into) frames.get(id)?.contentWindow?.focus();
   }
   function move(dx, dy) {
@@ -256,6 +260,7 @@
     sizePane(frame);
     doc.addEventListener('keydown', onKey, true);
     keepPanels(frame, doc, id);
+    if (vv) for (const t of ['focusin', 'focusout']) doc.addEventListener(t, fitSoon, true);
     const mark = () => { if (focused !== id) focus(id); };
     doc.addEventListener('pointerdown', mark, true);
   }
@@ -324,9 +329,10 @@
   function layout() {
     dividers.forEach((d) => d.remove()); dividers = [];
     const full = { x: 0, y: 0, w: stage.clientWidth, h: stage.clientHeight };
-    if (zoomed) place(current(), full); else place(tree, full);
+    const solo = zoomed || typing;
+    if (solo) place(current(), full); else place(tree, full);
     for (const l of leaves()) {
-      const v = zoomed && l.id !== focused ? 'hidden' : 'visible';
+      const v = solo && l.id !== focused ? 'hidden' : 'visible';
       frames.get(l.id).style.visibility = v;
       panes.get(l.id).canvas.style.visibility = v;
     }
@@ -362,7 +368,73 @@
     button('[-]', 'Split down (Alt+Shift+-)', () => split('col'));
     button('[z]', 'Zoom pane (Alt+Shift+Z)', toggleZoom, zoomed);
     button('[x]', 'Close pane (Alt+Shift+W)', closePane);
+    if (vv) button('[?]', 'Copy a layout report (Alt+Shift+D)', () => report(true));
     button('[exit]', 'Back to normal claude.ai (Alt+Shift+T)', hide);
+  }
+
+  // ---- on-screen keyboard (touch screens only) ----
+  // Safari does not shrink the page for the keyboard. It slides the whole page up to
+  // show the text field. So fit the tiles to the part still visible, give all of it to
+  // the pane being typed in, then undo the slide.
+  const vv = touch || IOS ? window.visualViewport : null;
+  let typing = 0; // id of the pane being typed in while the keyboard is up
+  let tall = 0, tallAt = 0, fitH = 0, fitTimer = 0, upAt = 0, nudges = 0, sizes = [];
+  const fitSoon = () => { if (!fitTimer) fitTimer = setTimeout(() => { fitTimer = 0; fit(); }, 80); };
+  function editing() {
+    for (const [id, f] of frames) {
+      if (document.activeElement !== f) continue;
+      try {
+        if (f.contentDocument.activeElement?.matches('textarea, input, [contenteditable]:not([contenteditable="false"])')) return id;
+      } catch { /* mid-load */ }
+    }
+    return 0;
+  }
+  function fit() {
+    if (!root || !vv || vv.scale > 1.02) return; // leave pinch zoom alone
+    const id = editing(), now = performance.now();
+    if (innerWidth !== tallAt || (!id && !typing)) { tall = 0; tallAt = innerWidth; }
+    tall = Math.max(tall, vv.height, innerHeight);
+    const next = id && tall - vv.height > 120 ? id : 0;
+    // Sizes jump about while the keyboard moves: only believe it has gone after a moment.
+    if (next) upAt = now;
+    else if (typing && now - upAt < 400) return fitSoon();
+    const h = Math.round(vv.height);
+    if (next !== typing || Math.abs(h - fitH) > 2) {
+      typing = next; fitH = h; nudges = 0;
+      if (next) focused = next;
+      Object.assign(root.style, { bottom: 'auto', height: h + 'px' });
+      layout(); paint();
+      sizes.push(`${new Date().toLocaleTimeString()} visible=${h} of ${Math.round(tall)} slid=${Math.round(vv.offsetTop)} typing=${!!next}`);
+      if (sizes.length > 30) sizes.shift();
+    }
+    // Ask Safari to slide back, a few times at most. If it will not, go where it is.
+    const slid = vv.offsetTop > 1;
+    if ((slid || scrollY > 0) && nudges < 3) { nudges++; scrollTo(0, 0); fitSoon(); }
+    else root.style.top = (slid ? Math.round(vv.offsetTop) : 0) + 'px';
+  }
+  // Blank the page underneath and stop it scrolling: it would show through below the
+  // tiles while the keyboard slides away.
+  let unlock = null;
+  function lock() {
+    const html = document.documentElement.style, body = document.body.style;
+    const was = [html.overflow, html.background, body.overflow, body.visibility];
+    html.overflow = body.overflow = body.visibility = 'hidden'; html.background = '#111';
+    unlock = () => {
+      [html.overflow, html.background, body.overflow, body.visibility] = was; unlock = null;
+    };
+  }
+
+  // Safari offers the Claude app above any address the app can open. claude.ai's own
+  // rules leave out addresses ending in this, and Safari checks when a page loads.
+  const NO_APP = '#no_universal_links', OPEN_KEY = 'claude-tiles-open';
+  function leaveBanner() {
+    if (!IOS || location.hash === NO_APP) return false;
+    try { sessionStorage.setItem(OPEN_KEY, '1'); } catch { return false; }
+    if (!load() && location.pathname.startsWith('/code/')) { tree = leaf(location.pathname); save(); }
+    if (location.pathname === HOME && !location.search) {
+      history.replaceState(history.state, '', NO_APP); location.reload();
+    } else location.assign(HOME + NO_APP);
+    return true;
   }
 
   // Remember where each pane has navigated, and refresh the tab titles.
@@ -577,6 +649,7 @@
   }
 
   function watch() {
+    if (vv) fit();
     for (const [id, pane] of panes) {
       const frame = frames.get(id);
       try {
@@ -592,9 +665,11 @@
 
   // Structure and sizes, plus the orb's history with any short status labels it saw.
   // No messages or links.
-  function report() {
+  function report(fromBar) {
     const frame = frames.get(current().id), doc = frame.contentDocument, win = frame.contentWindow;
     const out = [`pane ${win.innerWidth}x${win.innerHeight} state=${panes.get(current().id).state}`,
+      ...(vv ? [`window ${innerWidth}x${innerHeight} visible=${Math.round(vv.height)} slid=${Math.round(vv.offsetTop)} hash=${location.hash === NO_APP}`,
+        'keyboard history:', ...sizes] : []),
       'orb history:', ...panes.get(current().id).log];
     const walk = (e, depth) => {
       if (out.length > 1500 || depth > 45 || e.matches('nav, aside, script, style, svg *')) return;
@@ -621,7 +696,7 @@
     }
     walk(doc.body, 0);
     const done = (m) => { bar.append(el('span', { padding: '0 8px', color: ACCENT }, m)); };
-    frame.contentWindow.navigator.clipboard.writeText(out.join('\n'))
+    (fromBar === true ? window : win).navigator.clipboard.writeText(out.join('\n'))
       .then(() => done('layout copied'), () => done('copy failed'));
   }
 
@@ -765,7 +840,10 @@
   }
 
   function show() {
-    if (root) return;
+    if (root || leaveBanner()) return;
+    openTiles();
+  }
+  function openTiles() {
     root = el('div', { position: 'fixed', inset: '0', zIndex: '2147483647', display: 'flex',
       flexDirection: 'column', background: '#111', font: `12px ${FONT}` });
     root.id = 'claude-tiles';
@@ -780,6 +858,10 @@
     focused = leaves()[0].id;
     render();
     addEventListener('resize', layout);
+    if (vv) {
+      lock(); fit();
+      for (const t of ['resize', 'scroll']) vv.addEventListener(t, fitSoon);
+    }
     timer = setInterval(poll, 2000);
     watcher = setInterval(watch, 500);
     lastFrame = performance.now(); raf = requestAnimationFrame(animate);
@@ -787,6 +869,8 @@
   function hide() {
     if (!root) return;
     save(); clearInterval(timer); clearInterval(watcher); cancelAnimationFrame(raf); removeEventListener('resize', layout);
+    if (vv) for (const t of ['resize', 'scroll']) vv.removeEventListener(t, fitSoon);
+    clearTimeout(fitTimer); fitTimer = 0; typing = 0; fitH = 0; unlock?.();
     root.remove(); root = null; frames.clear(); panes.clear(); dividers = []; zoomed = false; last = '';
     if (launcher) launcher.style.display = '';
   }
@@ -804,5 +888,8 @@
   document.addEventListener('keydown', onKey, true);
   addLauncher();
   setInterval(addLauncher, 3000); // the site may replace the page's nodes
-  if (location.hash === '#tiles') show();
+  let reopen = false;
+  try { reopen = !!sessionStorage.getItem(OPEN_KEY); sessionStorage.removeItem(OPEN_KEY); } catch { /* private mode */ }
+  if (reopen) openTiles(); // even if the site dropped the ending, so this cannot loop
+  else if (location.hash === '#tiles') show();
 })();

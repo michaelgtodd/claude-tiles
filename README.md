@@ -17,7 +17,12 @@ can break it. If that happens, turn the script off and the site is back to norma
    and click **Install**.
 3. Open or reload claude.ai/code and click **[tiles]** on the right edge.
 
-Used in Chrome on Windows. Safari on iPad and Firefox on Android are untested.
+On an iPad, use Safari with the [Userscripts](https://apps.apple.com/app/userscripts/id1463298887) app
+in place of Tampermonkey. Opening tiles there reloads the page once, at an address that keeps Safari
+from offering the Claude app. When the on-screen keyboard is up, the pane you are typing in fills the
+space above it. `[?]` copies a layout report, for when something looks wrong.
+
+Used in Chrome on Windows and Safari on iPad. Firefox on Android is untested.
 
 ## Use
 
