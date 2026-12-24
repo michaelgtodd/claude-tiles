@@ -59,6 +59,8 @@ await p.keyboard.press('Alt+Shift+KeyW');await p.waitForTimeout(300);ok('close p
 const b0=await box();const x=b0[0][0]+b0[0][2]+2;await p.mouse.move(x,400);await p.mouse.down();await p.mouse.move(x-250,400,{steps:5});await p.mouse.up();const b1=await box();ok('drag divider',Math.abs(b0[0][2]-b1[0][2]-250)<5,b0[0][2]+'->'+b1[0][2]);
 await p.screenshot({path:'shots/shot.png'});
 await click('[z]');await p.waitForTimeout(200);ok('zoom',await p.evaluate(()=>[...document.querySelectorAll('#claude-tiles iframe')].filter(f=>f.style.visibility==='visible').length)===1);await click('[z]');
+await click('[z]');await p.locator('#claude-tiles button',{hasText:/^2:/}).click();await p.waitForTimeout(300);
+ok('zoomed: another tab opens zoomed too',await p.evaluate(()=>[...document.querySelectorAll('#claude-tiles iframe')].map(f=>f.style.visibility).join())==='hidden,visible,hidden');await click('[z]');
 await click('[exit]');ok('exit restores page',await n()===0);
 }
 if(PART==='states'){await go();
@@ -165,6 +167,11 @@ await kb(765,-55);await q.waitForTimeout(300);ok('bouncing past the edge does no
 await side.locator('textarea').click();await kb(400,0);await q.waitForTimeout(2600);
 ok('panel the site opens because typing widened the pane is closed',await is('#pb')==='Show side panel',await is('#pb'));
 await side.evaluate(()=>document.activeElement.blur());await kb(820,0);await q.waitForTimeout(1500);
+await side.locator('textarea').click();await kb(400,0);await q.waitForTimeout(400);
+await q.locator('#claude-tiles button',{hasText:/^1:/}).click();await side.evaluate(()=>document.activeElement.blur());await q.waitForTimeout(250);await kb(820,0);await q.waitForTimeout(1200);
+const sw=await look();ok('full size for typing: another tab opens full size too',sw.panes[0].on&&!sw.panes[1].on&&sw.panes[0].box[2]===1180&&sw.panes[0].box[3]>700&&await zlit(),JSON.stringify(sw));
+await q.locator('#claude-tiles button',{hasText:/^2:/}).click();await q.waitForTimeout(300);ok('and so does the next',(await look()).panes[1].on&&!(await look()).panes[0].on);
+if(await zlit())await q.locator('#claude-tiles button',{hasText:'[z]'}).click();await q.waitForTimeout(300);ok('zoom button brings the panes back',(await look()).panes.every(x=>x.on));await q.waitForTimeout(1500);
 await side.locator('#sb').click();await q.waitForTimeout(2200);ok('sidebar you open stays open',await is('#sb')==='Close sidebar');
 await side.locator('#go').click();await q.waitForTimeout(2500);ok('and hides once you pick another session',await is('#sb')==='Open sidebar');
 }

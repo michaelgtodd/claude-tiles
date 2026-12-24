@@ -4,7 +4,7 @@
 // @homepageURL  https://github.com/michaelgtodd/claude-tiles
 // @license      MIT
 // @description  Terminal-style split panes for claude.ai/code sessions
-// @version      0.7.3
+// @version      0.7.4
 // @match        https://claude.ai/*
 // @run-at       document-end
 // @noframes
@@ -29,7 +29,7 @@
   'use strict';
   if (window.top !== window) return;
 
-  const VERSION = '0.7.3';
+  const VERSION = '0.7.4';
 
   // ---- tweak these ----
   const FONT = '"Cascadia Mono", "JetBrains Mono", ui-monospace, Menlo, Consolas, monospace';
@@ -207,7 +207,8 @@
   }
   function focus(id, into) {
     focused = id;
-    if (typing) typing = id;
+    // Leaving a pane the keyboard made full size: stay full size once the keyboard goes.
+    if (typing && typing !== id) { typing = id; zoomed = true; }
     if (zoomed || typing) render(); else paint();
     if (into) frames.get(id)?.contentWindow?.focus();
   }

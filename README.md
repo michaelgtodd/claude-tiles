@@ -20,7 +20,8 @@ can break it. If that happens, turn the script off and the site is back to norma
 On an iPad, use Safari with the [Userscripts](https://apps.apple.com/app/userscripts/id1463298887) app
 in place of Tampermonkey. Opening tiles there reloads the page once, at an address that keeps Safari
 from offering the Claude app. When the on-screen keyboard is up, the pane you are typing in fills the
-space above it and `[z]` lights up: tap it, or close the keyboard, to get your panes back. `[?]` copies a layout report, for when something looks wrong.
+space above it and `[z]` lights up: tap it, or close the keyboard, to get your panes back. Tapping
+another tab shows that one full size instead. `[?]` copies a layout report, for when something looks wrong.
 
 Used in Chrome on Windows and Safari on iPad. Firefox on Android is untested.
 
