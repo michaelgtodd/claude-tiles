@@ -4,7 +4,7 @@
 // @homepageURL  https://github.com/michaelgtodd/claude-tiles
 // @license      MIT
 // @description  Terminal-style split panes for claude.ai/code sessions
-// @version      0.7.2
+// @version      0.7.3
 // @match        https://claude.ai/*
 // @run-at       document-end
 // @noframes
@@ -29,7 +29,7 @@
   'use strict';
   if (window.top !== window) return;
 
-  const VERSION = '0.7.2';
+  const VERSION = '0.7.3';
 
   // ---- tweak these ----
   const FONT = '"Cascadia Mono", "JetBrains Mono", ui-monospace, Menlo, Consolas, monospace';
@@ -429,7 +429,7 @@
     return 0;
   }
   function fit(tapped = 0) {
-    if (!root || !vv || vv.scale > 1.02) return; // leave pinch zoom alone
+    if (!root || !vv || vv.scale > 1.02 || vv.offsetTop < -1) return; // pinch zoom, or bouncing past the edge
     const id = editing() || tapped, now = performance.now();
     if (innerWidth !== tallAt || (!id && !typing)) { tall = 0; tallAt = innerWidth; }
     tall = Math.max(tall, vv.height, innerHeight);
@@ -667,9 +667,15 @@
   const panelName = (b) => (/side ?bar/i.test(b.getAttribute('aria-label') || b.title) ? 'bar' : 'panel');
   function keepPanels(frame, doc, id) {
     const pane = panes.get(id);
-    Object.assign(pane, { wanted: new Set(), acted: -Infinity, closes: [], home: null });
+    Object.assign(pane, { wanted: new Set(), acted: -Infinity, pressed: -Infinity,
+      width: frame.clientWidth, resized: -Infinity, closes: [], home: null, path: '' });
     const acted = () => { pane.acted = performance.now(); };
-    doc.addEventListener('pointerdown', acted, true);
+    doc.addEventListener('pointerdown', (e) => {
+      if (e.target.closest?.(EDITABLE)) return; // typing never means "open a panel"
+      acted();
+      const b = e.target.closest?.('button');
+      if (b && PANEL.test(b.getAttribute('aria-label') || b.title || '')) pane.pressed = pane.acted;
+    }, true);
     doc.addEventListener('keydown', (e) => {
       const zoom = /^(Equal|Minus|Digit0|Numpad.*|Control.*|Meta.*)$/.test(e.code);
       if ((e.ctrlKey || e.metaKey) && !zoom) acted();
@@ -678,10 +684,17 @@
   function settlePanels(frame, doc, pane) {
     const now = performance.now(), open = openPanels(doc);
     // With no session chosen yet, the left panel is the list you choose from.
-    const home = !/^\/code\/./.test(frame.contentWindow.location.pathname);
+    const path = frame.contentWindow.location.pathname, home = !/^\/code\/./.test(path);
     if (pane.home && !home) { pane.wanted.clear(); pane.acted = -Infinity; }
-    pane.home = home;
-    if (now - pane.acted < 1500) { pane.wanted = new Set(open.map(panelName)); return; }
+    // On a touch screen the sidebar squeezes a narrow pane: put it away after a pick.
+    else if (vv && !home && pane.path && path !== pane.path && frame.clientWidth < 1000) {
+      pane.wanted.delete('bar'); pane.acted = pane.pressed = -Infinity;
+    }
+    pane.home = home; pane.path = path;
+    // The site opens panels by itself when a pane gets wider. Do not take a tap that
+    // came just before for asking, unless it was on the panel's own button.
+    if (frame.clientWidth !== pane.width) { pane.width = frame.clientWidth; pane.resized = now; }
+    if (now - pane.acted < 1500 && (now - pane.resized > 1500 || now - pane.pressed < 1500)) { pane.wanted = new Set(open.map(panelName)); return; }
     pane.closes = pane.closes.filter((t) => now - t < 10000);
     for (const b of open) {
       const name = panelName(b);
@@ -710,19 +723,22 @@
   // Structure and sizes, plus the orb's history with any short status labels it saw.
   // No messages or links.
   function report(fromBar) {
+    const pane = panes.get(current().id);
     const frame = frames.get(current().id), doc = frame.contentDocument, win = frame.contentWindow;
     const out = [`pane ${win.innerWidth}x${win.innerHeight} state=${panes.get(current().id).state}`,
+      `panes=${panes.size} zoomed=${zoomed} session=${!pane.home} panels kept open=${[...pane.wanted].join(',') || 'none'} closed lately=${pane.closes.length}`,
       ...(vv ? [`window ${innerWidth}x${innerHeight} visible=${Math.round(vv.height)} slid=${Math.round(vv.offsetTop)} hash=${location.hash === NO_APP}`,
         'keyboard history:', ...sizes] : []),
       'orb history:', ...panes.get(current().id).log];
     const walk = (e, depth) => {
-      if (out.length > 1500 || depth > 45 || e.matches('nav, aside, script, style, svg *')) return;
+      if (out.length > 1500 || depth > 45 || e.matches('script, style, svg *')) return;
       const c = win.getComputedStyle(e), b = e.getBoundingClientRect();
       const marks = e.getAttributeNames().filter((n) => n.startsWith('data-ct')).join(' ');
       out.push(`${' '.repeat(depth)}${e.localName} ${marks} [${Math.round(b.x)},${Math.round(b.y)} `
         + `${Math.round(b.width)}x${Math.round(b.height)}] p=${c.padding} m=${c.margin} gap=${c.gap} `
         + `mw=${c.maxWidth} mh=${c.minHeight} .${String(e.getAttribute('class') || '').slice(0, 160)}`);
-      const kids = [...e.children];
+      if (e.matches('nav, aside')) return; // its size only: it lists your sessions
+      const kids = [...e.children].filter((k) => k.clientWidth > 1 || k.childElementCount);
       (kids.length > 14 ? kids.slice(-14) : kids).forEach((k) => walk(k, depth + 1));
     };
     for (const b of doc.querySelectorAll('button')) {

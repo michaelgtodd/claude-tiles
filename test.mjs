@@ -157,5 +157,15 @@ await low.locator('textarea').click();await q.waitForTimeout(1300);ok('no keyboa
 await low.evaluate(()=>document.activeElement.blur());await low.locator('textarea').click();await q.waitForTimeout(150);ok('and it does not guess again',JSON.stringify(await look())===JSON.stringify(before));await low.evaluate(()=>document.activeElement.blur());
 await kb(765,0);await q.waitForTimeout(400);const hw=await look();ok('hardware keyboard bar only trims the height',hw.root[3]===765&&hw.panes.every(x=>x.on));
 await kb(820,0);await q.waitForTimeout(400);await q.locator('#claude-tiles button',{hasText:'[exit]'}).click();ok('exit unlocks the page',await tiles()===0&&await q.evaluate(()=>!document.body.style.overflow&&!document.body.style.visibility&&!document.documentElement.style.overflow&&!document.documentElement.style.background));
+await q.evaluate(()=>localStorage.setItem('claude-tiles-layout',JSON.stringify({dir:'row',ratio:.5,a:{url:'/code/idle'},b:{url:'/code/busy'}})));
+await q.locator('button',{hasText:'[tiles]'}).click();await q.waitForTimeout(2500);
+const side=q.frames().find(f=>f.url().endsWith('/busy')),is=s=>side.locator(s).getAttribute('aria-label');
+ok('side by side: panels start hidden',await is('#pb')==='Show side panel'&&await is('#sb')==='Open sidebar');
+await kb(765,-55);await q.waitForTimeout(300);ok('bouncing past the edge does not resize the tiles',(await look()).root[3]===820);await kb(820,0);
+await side.locator('textarea').click();await kb(400,0);await q.waitForTimeout(2600);
+ok('panel the site opens because typing widened the pane is closed',await is('#pb')==='Show side panel',await is('#pb'));
+await side.evaluate(()=>document.activeElement.blur());await kb(820,0);await q.waitForTimeout(1500);
+await side.locator('#sb').click();await q.waitForTimeout(2200);ok('sidebar you open stays open',await is('#sb')==='Close sidebar');
+await side.locator('#go').click();await q.waitForTimeout(2500);ok('and hides once you pick another session',await is('#sb')==='Open sidebar');
 }
 }finally{const s=await b.newBrowserCDPSession();await s.send('Browser.close').catch(()=>{});srv.close();setTimeout(()=>{try{fs.rmSync(profile,{recursive:true,force:true})}catch(e){console.log('cleanup',e.code)};console.log('failures',bad);process.exit(bad?1:0)},2500)}
