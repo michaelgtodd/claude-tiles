@@ -4,7 +4,7 @@
 // @homepageURL  https://github.com/michaelgtodd/claude-tiles
 // @license      MIT
 // @description  Terminal-style split panes for claude.ai/code sessions
-// @version      0.7.4
+// @version      0.7.5
 // @match        https://claude.ai/*
 // @run-at       document-end
 // @noframes
@@ -29,7 +29,7 @@
   'use strict';
   if (window.top !== window) return;
 
-  const VERSION = '0.7.4';
+  const VERSION = '0.7.5';
 
   // ---- tweak these ----
   const FONT = '"Cascadia Mono", "JetBrains Mono", ui-monospace, Menlo, Consolas, monospace';
@@ -728,7 +728,7 @@
     const frame = frames.get(current().id), doc = frame.contentDocument, win = frame.contentWindow;
     const out = [`pane ${win.innerWidth}x${win.innerHeight} state=${panes.get(current().id).state}`,
       `panes=${panes.size} zoomed=${zoomed} session=${!pane.home} panels kept open=${[...pane.wanted].join(',') || 'none'} closed lately=${pane.closes.length}`,
-      ...(vv ? [`window ${innerWidth}x${innerHeight} visible=${Math.round(vv.height)} slid=${Math.round(vv.offsetTop)} hash=${location.hash === NO_APP}`,
+      ...(vv ? [`window ${innerWidth}x${innerHeight} visible=${Math.round(vv.height)} slid=${Math.round(vv.offsetTop)} tiles slid=${Math.round(stage.scrollTop)} hash=${location.hash === NO_APP}`,
         'keyboard history:', ...sizes] : []),
       'orb history:', ...panes.get(current().id).log];
     const walk = (e, depth) => {
@@ -911,6 +911,10 @@
     bar = el('div', { display: 'flex', height: BAR + 'px', flexShrink: '0', overflowX: 'auto',
       background: '#1c1c1c', color: '#bbb', alignItems: 'center' });
     stage = el('div', { position: 'relative', flex: '1', overflow: 'hidden' });
+    // The orb's glow hangs past the bottom, and Safari would scroll the panes up by that
+    // much to show the cursor. 'clip' cannot scroll; older browsers get put back.
+    stage.style.overflow = 'clip';
+    stage.addEventListener('scroll', () => { stage.scrollTop = stage.scrollLeft = 0; });
     root.append(bar, stage);
     document.documentElement.append(root);
     if (launcher) launcher.style.display = 'none';
