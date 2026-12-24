@@ -149,6 +149,10 @@ await low.locator('textarea').click();const early=await look();ok('next time, ro
 await kb(400,0);await q.waitForTimeout(400);ok('zoom button lit while typing',await zlit());
 await q.locator('#claude-tiles button',{hasText:'[z]'}).click();ok('zoom button closes the keyboard',await low.evaluate(()=>document.activeElement.localName!=='textarea'));
 await q.waitForTimeout(250);await kb(820,0);await q.waitForTimeout(300);ok('and brings the panes back, unlit',JSON.stringify(await look())===JSON.stringify(before)&&!await zlit());
+await low.locator('textarea').click();await kb(400,0);await q.waitForTimeout(400);await kb(820,0);await q.waitForTimeout(1300);
+ok('keyboard hidden but field still focused: panes return',JSON.stringify(await look())===JSON.stringify(before)&&await low.evaluate(()=>document.activeElement.localName==='textarea'));
+await low.locator('textarea').click();const again=await look();ok('tapping that field again makes room early too',again.root[3]===400&&!again.panes[0].on,JSON.stringify(again.root));
+await kb(400,0);await q.waitForTimeout(400);await kb(820,0);await low.evaluate(()=>document.activeElement.blur());await q.waitForTimeout(900);
 await low.locator('textarea').click();await q.waitForTimeout(1300);ok('no keyboard came: panes return while still in the field',JSON.stringify(await look())===JSON.stringify(before)&&await low.evaluate(()=>document.activeElement.localName==='textarea'));
 await low.evaluate(()=>document.activeElement.blur());await low.locator('textarea').click();await q.waitForTimeout(150);ok('and it does not guess again',JSON.stringify(await look())===JSON.stringify(before));await low.evaluate(()=>document.activeElement.blur());
 await kb(765,0);await q.waitForTimeout(400);const hw=await look();ok('hardware keyboard bar only trims the height',hw.root[3]===765&&hw.panes.every(x=>x.on));

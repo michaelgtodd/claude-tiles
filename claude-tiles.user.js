@@ -4,7 +4,7 @@
 // @homepageURL  https://github.com/michaelgtodd/claude-tiles
 // @license      MIT
 // @description  Terminal-style split panes for claude.ai/code sessions
-// @version      0.7.1
+// @version      0.7.2
 // @match        https://claude.ai/*
 // @run-at       document-end
 // @noframes
@@ -29,7 +29,7 @@
   'use strict';
   if (window.top !== window) return;
 
-  const VERSION = '0.7.1';
+  const VERSION = '0.7.2';
 
   // ---- tweak these ----
   const FONT = '"Cascadia Mono", "JetBrains Mono", ui-monospace, Menlo, Consolas, monospace';
@@ -267,7 +267,9 @@
     keepPanels(frame, doc, id);
     if (vv) {
       doc.addEventListener('pointerdown', () => { tappedAt = performance.now(); }, true);
-      doc.addEventListener('focusin', (e) => expectKeyboard(id, e.target), true);
+      doc.addEventListener('focusin', (e) => expectKeyboard(id, e.target, 'focus'), true);
+      // Hiding the keyboard can leave the field focused, so tapping it again is no new focus.
+      doc.addEventListener('click', (e) => expectKeyboard(id, e.target.closest?.(EDITABLE), 'tap'), true);
       doc.addEventListener('focusout', fitSoon, true);
     }
     const mark = () => { if (focused !== id) focus(id); };
@@ -400,10 +402,16 @@
     if (height) kbs[innerWidth] = height; else delete kbs[innerWidth];
     try { localStorage.setItem(KB_KEY, JSON.stringify(kbs)); } catch { /* private mode */ }
   }
-  function expectKeyboard(id, target) {
+  const note = (text) => {
+    sizes.push(`${new Date().toLocaleTimeString()} ${text}`);
+    if (sizes.length > 30) sizes.shift();
+  };
+  function expectKeyboard(id, target, how) {
+    if (!root || !target?.matches?.(EDITABLE)) return fitSoon();
     const now = performance.now();
+    note(`${how} in a text field, ${Math.round(Math.min(99999, now - tappedAt))}ms after touch, keyboard=${kbs[innerWidth] || '?'} typing=${!!typing}`);
     // Only a tap opens the keyboard; the site also moves focus by itself.
-    if (root && !typing && now - tappedAt < 1000 && kbs[innerWidth] > 120 && target.matches?.(EDITABLE)) {
+    if (!typing && now - tappedAt < 1000 && kbs[innerWidth] > 120) {
       guessUntil = now + 900; setTimeout(fitSoon, 920); fit(id);
     } else fitSoon();
   }
@@ -440,8 +448,7 @@
       if (next) focused = next;
       Object.assign(root.style, { bottom: 'auto', height: h + 'px' });
       layout(); paint();
-      sizes.push(`${new Date().toLocaleTimeString()} visible=${h} of ${Math.round(tall)} slid=${Math.round(vv.offsetTop)} typing=${!!next}${guessing ? ' early' : ''}`);
-      if (sizes.length > 30) sizes.shift();
+      note(`visible=${h} of ${Math.round(tall)} slid=${Math.round(vv.offsetTop)} typing=${!!next}${guessing ? ' early' : ''}`);
     }
     if (guessing) return; // let the keyboard finish moving
     // Ask Safari to slide back, a few times at most. If it will not, go where it is.
